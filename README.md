@@ -1,6 +1,8 @@
 # Nearest-neighbour goodness-of-fit test for the multivariate generalised Gaussian distribution (MGGD)
 
-Code, data and figures for the paper *"A Nonparametric Goodness-of-Fit Test for High-Dimensional Generalized Gaussian Distributions via Nearest-Neighbor Graphs"* (Çadırcı and Ünal).
+Code, data and figures for the paper *"Nearest-Neighbour Goodness-of-Fit Testing for High-Dimensional Generalised Gaussian Distributions: Standardisation and Radial Reduction"* (Çadırcı and Ünal).
+
+The test compares the standardised data with samples simulated from the fitted MGGD through nearest-neighbour counts and is calibrated by a parametric bootstrap that re-estimates all parameters. Two versions of the count are computed: the raw count and the count standardised with its exact permutation mean and variance (Proposition 1 of the paper; recommended). A radial Cramér–von Mises statistic is computed from the same fit.
 
 ## Repository structure
 ```
@@ -41,13 +43,16 @@ Open `MGGD_NN_GoF.ipynb` from this folder and run the cells from top to bottom. 
 | File | Content |
 |---|---|
 | `table_size_mggd.csv` | size under MGGD(beta) |
+| `table_size_small_beta.csv` | size under MGGD(beta) for beta = 0.05 and 0.1 |
 | `table_scatter_structures.csv` | size and power with AR(1), equicorrelated and diagonal scatter |
 | `table_power.csv` | power against t3, t5, scale mixture, skewed and Laplace alternatives |
+| `table_radially_matched.csv` | alternatives whose radial law is exactly that of an MGGD (clustered directions, scatter mixture, radius–direction dependence) |
 | `table_sample_size.csv` | results for n = 50 and n = 200 |
 | `table_rho.csv` | sensitivity to the regularisation parameter rho |
-| `table_real_data.csv` | texture data: beta, statistics and p-values for rho = 0.1, 0.5, 0.9 |
+| `table_real_data.csv` | texture data: beta, statistics and p-values (standardised NN, raw NN, CvM) for rho = 0.1, 0.5, 0.9 |
 
-Rejection rates are in per cent at the 5% level (1000 replications, 3 tests: NN, energy, radial CvM).
+Rejection rates are in per cent at the 5% level (1000 replications, 4 tests: standardised NN, raw NN, energy, radial CvM).
+`results/full_bootstrap.jsonl` holds the full-bootstrap checks (B = 199, 500 replications).
 
 ## Using the test on your own data
 ```python
@@ -56,10 +61,10 @@ from mggd_nn import mggd_nn_test
 X = ...                       # n x m numpy array, rows are observations
 mggd_nn_test(X, B=199, K=10, rho=0.5, seed=1)
 ```
-returns the estimated shape parameter, the NN statistic and the radial Cramér–von Mises statistic with their bootstrap p-values.
+returns the estimated shape parameter and the standardised NN count (`Tstd_obs`, `p_nn_std`; recommended), the raw NN count (`T_obs`, `p_nn`) and the radial Cramér–von Mises statistic (`cvm_obs`, `p_cvm`) with their bootstrap p-values.
 
 ## Notes
-- `results/results.jsonl` holds the numbers in the paper's simulation tables. The two rows with (n, m) = (200, 400) were re-run with the same seeds after the lower search bound for beta was changed from 0.005 to 0.001; the code uses 0.001. These two rows have no stored median beta.
+- `results/results.jsonl` holds the numbers in the paper's simulation tables (112 designs). The standardised count uses no extra random numbers, so the NN, energy and CvM columns are identical to those of the previous version of the code. The two rows with (n, m) = (200, 400) were re-run with the same seeds after the lower search bound for beta was changed from 0.005 to 0.001; the code uses 0.001. These two rows have no stored median beta.
 - Seeds are fixed. For the checked cases, the notebook reproduces the stored results exactly (gravel real-data analysis, and the simulation cells MGGD beta = 0.5 with m = 50 and t3 with m = 100). Small differences are possible with other library versions or hardware.
 - The simulation uses a single process, so it also runs on Windows inside Jupyter.
 

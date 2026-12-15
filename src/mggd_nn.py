@@ -5,6 +5,7 @@ Same code as Sections 2 and 3 of MGGD_NN_GoF.ipynb, for use in your own scripts:
     import numpy as np
     from mggd_nn import mggd_nn_test
     res = mggd_nn_test(X, B=199, K=10, rho=0.5, seed=1)      # X: n x m array
+    # res["p_nn_std"]: standardised NN test, res["p_cvm"]: radial CvM test, res["p_nn"]: raw NN test
     print(res)
 """
 import numpy as np
@@ -110,15 +111,37 @@ def sqd(A, B):
     return np.maximum((A * A).sum(1)[:, None] + (B * B).sum(1)[None, :] - 2 * A @ B.T, 0)
 
 
+def perm_moments(a, n):
+    """Exact permutation mean and variance of the within-reference count (Proposition 1).
+    a: nearest-neighbour index of each of the N = 2n pooled points (reference points first)."""
+    N = len(a)
+    p2 = n * (n - 1) / (N * (N - 1))
+    p3 = p2 * (n - 2) / (N - 2)
+    p4 = p3 * (n - 3) / (N - 3)
+    M = np.count_nonzero(a[a] == np.arange(N))          # vertices in mutual nearest-neighbour pairs
+    d = np.bincount(a, minlength=N)
+    C = int(np.sum(d * (d - 1)))                        # ordered pairs sharing a nearest neighbour
+    A = C + 2 * (N - M)
+    mean = N * p2
+    var = N * p2 + M * p2 + A * p3 + (N * (N - 1) - M - A) * p4 - mean ** 2
+    return mean, var
+
+
 def stats(Z, beta, K, rng, energy=True):
-    """Returns [averaged within-reference NN count, averaged energy distance, radial Cramer-von Mises]."""
+    """Returns [averaged within-reference NN count, averaged energy distance, radial Cramer-von Mises,
+    standardised NN count].  The standardised count uses no extra random numbers, so the first three
+    entries are identical to those of the original implementation."""
     n, m = Z.shape
     T = 0.0
     E = 0.0
+    Tstd = 0.0
+    zz = sqd(Z, Z)
     if energy:
-        Dzz = np.sqrt(sqd(Z, Z))
+        Dzz = np.sqrt(zz)
         np.fill_diagonal(Dzz, 0)
         ezz = Dzz.mean()
+    zz = zz.copy()
+    np.fill_diagonal(zz, np.inf)
     for _ in range(K):
         Y = rref(n, m, beta, rng)
         yy = sqd(Y, Y)
@@ -128,41 +151,52 @@ def stats(Z, beta, K, rng, energy=True):
             np.fill_diagonal(Dyy, 0)
             E += 2 * np.sqrt(yz).mean() - ezz - Dyy.mean()
         np.fill_diagonal(yy, np.inf)
-        T += np.count_nonzero(yy.min(1) < yz.min(1))
+        t = np.count_nonzero(yy.min(1) < yz.min(1))
+        T += t
+        a = np.block([[yy, yz], [yz.T, zz]]).argmin(1)    # NN graph of the pooled set (reference first)
+        mu, var = perm_moments(a, n)
+        Tstd += (t - mu) / np.sqrt(var)
     u = np.sort(gammainc(m / (2 * beta), m / (2 * beta) * np.linalg.norm(Z, axis=1) ** (2 * beta)))
     cvm = 1 / (12 * n) + np.sum((u - (2 * np.arange(1, n + 1) - 1) / (2 * n)) ** 2)
-    out = np.array([T / K, E / K, cvm])
+    out = np.array([T / K, E / K, cvm, Tstd / K])
     assert np.all(np.isfinite(out))
     return out
 
 
 def p_values(T, Ts):
-    """T: observed [NN, EN, CvM]; Ts: bootstrap array (B x 3). Add-one rule; NN two-sided."""
+    """T: observed [NN, EN, CvM, NN std]; Ts: bootstrap array (B x 4). Add-one rule; NN tests two-sided.
+    Returns (p raw NN, p CvM, p standardised NN)."""
     B = len(Ts)
-    pnn = min(1.0, 2 * min(1 + np.sum(Ts[:, 0] <= T[0]), 1 + np.sum(Ts[:, 0] >= T[0])) / (B + 1))
+    two = lambda j: min(1.0, 2 * min(1 + np.sum(Ts[:, j] <= T[j]), 1 + np.sum(Ts[:, j] >= T[j])) / (B + 1))
     pcv = (1 + np.sum(Ts[:, 2] >= T[2])) / (B + 1)
-    return pnn, pcv
+    return two(0), pcv, two(3)
 
 
 
 def mggd_nn_test(X, B=199, K=10, rho=0.5, seed=None):
+    """Fitted-null bootstrap test of the composite MGGD hypothesis.
+    Returns the estimated shape parameter and, for the standardised NN count (recommended NN version),
+    the raw NN count and the radial Cramer-von Mises statistic, the observed value and bootstrap p-value."""
     X = np.asarray(X, dtype=float)
     if X.ndim != 2 or X.shape[0] < 10:
         raise ValueError("X must be an n x m array with n >= 10")
     n, m = X.shape
     rng = np.random.default_rng(seed)
     mu, (a, V, ev), c, beta, Z = fit(X, rho)
-    T_obs, _, cvm_obs = stats(Z, beta, K, rng, energy=False)
+    T_obs, _, cvm_obs, Tstd_obs = stats(Z, beta, K, rng, energy=False)
     Tb = np.empty(B)
     Cb = np.empty(B)
+    Sb = np.empty(B)
     for b in range(B):
         Xb = c * apply_pow(rref(n, m, beta, rng), a, V, ev, 0.5)     # parametric bootstrap sample
         _, _, _, beta_b, Zb = fit(Xb, rho)
-        Tb[b], _, Cb[b] = stats(Zb, beta_b, K, rng, energy=False)
-    p_nn = min(1.0, 2 * min(1 + np.sum(Tb <= T_obs), 1 + np.sum(Tb >= T_obs)) / (B + 1))
-    p_cvm = (1 + np.sum(Cb >= cvm_obs)) / (B + 1)
-    return dict(beta_hat=float(beta), T_obs=float(T_obs), p_nn=float(p_nn),
-                cvm_obs=float(cvm_obs), p_cvm=float(p_cvm), n=n, m=m, B=B, K=K, rho=rho)
+        Tb[b], _, Cb[b], Sb[b] = stats(Zb, beta_b, K, rng, energy=False)
+    two = lambda obs, bs: min(1.0, 2 * min(1 + np.sum(bs <= obs), 1 + np.sum(bs >= obs)) / (B + 1))
+    return dict(beta_hat=float(beta),
+                Tstd_obs=float(Tstd_obs), p_nn_std=float(two(Tstd_obs, Sb)),
+                T_obs=float(T_obs), p_nn=float(two(T_obs, Tb)),
+                cvm_obs=float(cvm_obs), p_cvm=float((1 + np.sum(Cb >= cvm_obs)) / (B + 1)),
+                n=n, m=m, B=B, K=K, rho=rho)
 
 
 if __name__ == "__main__":
